@@ -274,6 +274,17 @@ const sections = form.steps
       <h3 class="gtf-success-title">Thank you</h3>
       <p class="gtf-success-reference" data-success-reference hidden></p>
       <p class="gtf-success-text" data-success-text>We have received your submission.</p>
+
+      <div class="gtf-qr" data-qr hidden>
+        <div class="gtf-qr-card">
+          <img class="gtf-qr-img" data-qr-img width="220" height="220" alt="Your entry QR code" loading="eager" />
+          <a class="gtf-qr-fallback" data-qr-fallback target="_blank" rel="noopener" hidden>Open your ticket to view your QR code</a>
+        </div>
+        <p class="gtf-qr-caption">Show this QR code at registration on 5 December 2026</p>
+        <a class="gtf-qr-link" data-qr-link target="_blank" rel="noopener">Open / save your ticket</a>
+        <p class="gtf-qr-note">We have also emailed it to you. Please screenshot this page.</p>
+      </div>
+      <p class="gtf-qr-pending" data-qr-pending hidden>Your QR code will be emailed to you shortly.</p>
     </div>
   </div>
 </div>
@@ -830,6 +841,94 @@ const sections = form.steps
     color: var(--gtf-muted);
   }
 
+  .gtf-qr {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 0.5rem;
+    width: 100%;
+    max-width: 20rem;
+  }
+
+  .gtf-qr[hidden] {
+    display: none;
+  }
+
+  .gtf-qr-card {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    background: #ffffff;
+    border-radius: 0.75rem;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+  }
+
+  .gtf-qr-img {
+    display: block;
+    width: 220px;
+    height: 220px;
+    max-width: 100%;
+    height: auto;
+    aspect-ratio: 1 / 1;
+  }
+
+  .gtf-qr-img[hidden] {
+    display: none;
+  }
+
+  .gtf-qr-fallback {
+    display: inline-block;
+    padding: 2rem 1rem;
+    font-size: 0.9rem;
+    color: var(--gtf-accent);
+    text-decoration: underline;
+  }
+
+  .gtf-qr-fallback[hidden] {
+    display: none;
+  }
+
+  .gtf-qr-caption {
+    font-size: 0.9rem;
+    line-height: 1.5;
+    color: var(--gtf-text);
+    text-align: center;
+  }
+
+  .gtf-qr-link {
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--gtf-champagne);
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+  }
+
+  .gtf-qr-link:hover,
+  .gtf-qr-link:focus {
+    color: var(--gtf-accent);
+  }
+
+  .gtf-qr-note {
+    font-size: 0.8rem;
+    line-height: 1.5;
+    color: var(--gtf-muted);
+    text-align: center;
+  }
+
+  .gtf-qr-pending {
+    margin-top: 0.5rem;
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: var(--gtf-muted);
+    text-align: center;
+  }
+
+  .gtf-qr-pending[hidden] {
+    display: none;
+  }
+
   @keyframes gtfSuccessIn {
     from {
       opacity: 0;
@@ -1188,7 +1287,7 @@ const sections = form.steps
           method: "POST",
           body: new FormData(form),
         });
-        const result = (await response.json().catch(() => null)) as { ok?: boolean; errors?: Record<string, string>; reference?: string } | null;
+        const result = (await response.json().catch(() => null)) as { ok?: boolean; errors?: Record<string, string>; reference?: string; ticketUrl?: string; qrImageUrl?: string } | null;
 
         if (response.ok && result?.ok) {
           form.reset();
@@ -1209,8 +1308,47 @@ const sections = form.steps
             referenceEl.textContent = `Your reference: ${result.reference}`;
             referenceEl.hidden = false;
             textEl.textContent =
-              "Your registration request is under review. Our team reviews every application and will contact you by email with next steps once a decision has been made.";
+              "Your registration is received and is being reviewed. Your QR code is below and has also been emailed to you. You can use it to enter on the day.";
           }
+
+          const qr = panel?.querySelector("[data-qr]") as HTMLElement | null;
+          const qrImg = panel?.querySelector("[data-qr-img]") as HTMLImageElement | null;
+          const qrFallback = panel?.querySelector("[data-qr-fallback]") as HTMLAnchorElement | null;
+          const qrLink = panel?.querySelector("[data-qr-link]") as HTMLAnchorElement | null;
+          const qrPending = panel?.querySelector("[data-qr-pending]") as HTMLElement | null;
+
+          // Reset any QR state left over from a previous submission on this form.
+          if (qr) qr.hidden = true;
+          if (qrImg) {
+            qrImg.hidden = false;
+            qrImg.removeAttribute("src");
+          }
+          if (qrFallback) {
+            qrFallback.hidden = true;
+            qrFallback.removeAttribute("href");
+          }
+          if (qrLink) qrLink.removeAttribute("href");
+          if (qrPending) qrPending.hidden = true;
+
+          const qrImageUrl = result.qrImageUrl;
+          const isTicketQr =
+            typeof qrImageUrl === "string" &&
+            (qrImageUrl.startsWith("https://app.flotthive.com/t/") ||
+              qrImageUrl.startsWith("https://hive.flottwomenscircle.com/t/"));
+
+          if (isTicketQr && qr && qrImg) {
+            if (qrFallback && result.ticketUrl) qrFallback.href = result.ticketUrl;
+            if (qrLink && result.ticketUrl) qrLink.href = result.ticketUrl;
+            qrImg.onerror = () => {
+              qrImg.hidden = true;
+              if (qrFallback) qrFallback.hidden = false;
+            };
+            qrImg.src = qrImageUrl;
+            qr.hidden = false;
+          } else if (result.ok && form.dataset.formId !== "contact" && qrPending) {
+            qrPending.hidden = false;
+          }
+
           if (head) head.hidden = true;
           form.hidden = true;
           if (success) {

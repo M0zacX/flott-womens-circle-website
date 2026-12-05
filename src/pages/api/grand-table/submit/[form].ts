@@ -7,7 +7,7 @@ import { enterpriseFileKey, putFile } from "../../../../lib/gt/storage";
 import { sendEmail } from "../../../../lib/gt/email";
 import { confirmationEmail, adminNotificationEmail, type AdminFileInfo } from "../../../../lib/gt/templates";
 import { formatDateTime } from "../../../../lib/gt/dates";
-import { forwardGrandTableSubmission, uploadPhotoToFlottHive } from "../../../../lib/gt/flotthive";
+import { forwardGrandTableSubmission, forwardGrandTableSubmissionAwait, uploadPhotoToFlottHive, type TicketFields } from "../../../../lib/gt/flotthive";
 import { ensureUniqueReference, generateReference } from "../../../../lib/gt/reference";
 
 export const prerender = false;
@@ -96,7 +96,7 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
     if (photoUrl) data.photoUrl = photoUrl;
   }
 
-  forwardGrandTableSubmission({
+  const forwardParams = {
     env,
     ctx: locals.runtime.ctx,
     formKey: form.id,
@@ -104,11 +104,24 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
     data,
     createdAt,
     request,
-  });
+  };
 
-  if (data.email) {
+  // Send the guest confirmation and forward to FlottHive together so the response latency is the max
+  // of the two, not the sum. For non-contact forms we await the forward to get the entry ticket back
+  // and surface its QR on the success screen; contact stays fire-and-forget.
+  const sendConfirmation = async (): Promise<void> => {
+    if (!data.email) return;
     const { subject, html } = confirmationEmail(form, name ?? "", reference);
     await sendEmail(env, { to: data.email, subject, html });
+  };
+
+  let ticket: TicketFields = {};
+  if (form.id === "contact") {
+    forwardGrandTableSubmission(forwardParams);
+    await sendConfirmation();
+  } else {
+    const [forwarded] = await Promise.all([forwardGrandTableSubmissionAwait(forwardParams), sendConfirmation()]);
+    ticket = forwarded;
   }
 
   const adminRecipients = (env.ADMIN_NOTIFY_TO || "")
@@ -144,5 +157,9 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
     }
   }
 
-  return jsonResponse({ ok: true, id, ...(reference ? { reference } : {}) }, 200);
+  const qrFields = ticket.ticketUrl
+    ? { ticketUrl: ticket.ticketUrl, qrImageUrl: `${ticket.ticketUrl}/qr.png` }
+    : {};
+
+  return jsonResponse({ ok: true, id, ...(reference ? { reference } : {}), ...qrFields }, 200);
 };
