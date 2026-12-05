@@ -99,8 +99,8 @@ export function confirmationEmail(form: FormConfig, name: string, reference?: st
     <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:rgba(11,11,12,0.75);">${copy.message}</p>
     <p style="margin:0 0 20px;font-size:11px;font-weight:600;letter-spacing:0.12em;text-transform:uppercase;color:#9A7B45;">Your reference</p>
     <p style="margin:-16px 0 20px;font-size:22px;font-family:Georgia,'Times New Roman',serif;letter-spacing:0.04em;color:#0B0B0C;">${escapeHtml(reference)}</p>
-    <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:rgba(11,11,12,0.75);">Your registration request is under review.</p>
-    <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:rgba(11,11,12,0.75);">Our team reviews every application. If approved, you will receive an email with confirmation and event access details, or details about your participation category. You can reply to this email quoting your reference with any questions.</p>
+    <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:rgba(11,11,12,0.75);">Your registration is received. Your QR code for entry is shown on the confirmation screen and has been sent in a separate email from info@flottwomenscircle.com. If you do not see it, please check your spam or junk folder.</p>
+    <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:rgba(11,11,12,0.75);">Our team will contact you if anything else is needed. You can reply to this email quoting your reference with any questions.</p>
     <p style="margin:0;font-size:14px;line-height:1.6;color:rgba(11,11,12,0.75);">Abuja, Nigeria &middot; Saturday 5 December 2026</p>
   `;
   return { subject: copy.subject, html: baseTemplate(body) };

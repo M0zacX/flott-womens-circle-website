@@ -38,7 +38,8 @@ export async function postToFlottHive(
   secret: string,
   formKey: string,
   idempotencyKey: string,
-  payload: unknown
+  payload: unknown,
+  signal?: AbortSignal
 ): Promise<Response> {
   const rawBody = JSON.stringify(payload);
   const timestamp = Math.floor(Date.now() / 1000);
@@ -53,7 +54,36 @@ export async function postToFlottHive(
       "Idempotency-Key": idempotencyKey,
     },
     body: rawBody,
+    signal,
   });
+}
+
+export type TicketFields = { ticketUrl?: string; ticketToken?: string };
+
+const TICKET_TOKEN_RE = /^[a-f0-9]{40}$/;
+const TICKET_URL_PREFIXES = ["https://app.flotthive.com/t/", "https://hive.flottwomenscircle.com/t/"];
+
+/** Pure parser/validator for the ticket fields FlottHive returns on ingest. Returns the fields only
+ * when ticket_token is 40 hex chars and ticket_url uses a known prefix and contains that token;
+ * anything else yields {}. No I/O, so it can be unit-tested directly (scripts/test-qr-forward.mjs). */
+export function parseTicketFields(json: unknown): TicketFields {
+  if (!json || typeof json !== "object") return {};
+  const { ticket_token: token, ticket_url: url } = json as Record<string, unknown>;
+  if (typeof token !== "string" || typeof url !== "string") return {};
+  if (!TICKET_TOKEN_RE.test(token)) return {};
+  if (!TICKET_URL_PREFIXES.some((prefix) => url.startsWith(prefix))) return {};
+  if (!url.includes(token)) return {};
+  return { ticketUrl: url, ticketToken: token };
+}
+
+function buildIngestPayload(params: ForwardSubmissionParams, env: FlottHiveEnv) {
+  return {
+    data: params.data,
+    submitted_at: params.createdAt,
+    source_url: resolveSourceUrl(params.request),
+    utm: extractUtm(params.request, params.data),
+    is_test: env.GT_TEST_SUBJECTS === "true",
+  };
 }
 
 /** base64-encode binary without blowing the call stack on multi-MB files. */
@@ -132,13 +162,7 @@ export function forwardGrandTableSubmission(params: ForwardSubmissionParams): vo
     return;
   }
 
-  const payload = {
-    data: params.data,
-    submitted_at: params.createdAt,
-    source_url: resolveSourceUrl(params.request),
-    utm: extractUtm(params.request, params.data),
-    is_test: env.GT_TEST_SUBJECTS === "true",
-  };
+  const payload = buildIngestPayload(params, env);
 
   const promise = postToFlottHive(ingestUrl, secret, params.formKey, params.submissionId, payload)
     .then((response) => {
@@ -152,5 +176,45 @@ export function forwardGrandTableSubmission(params: ForwardSubmissionParams): vo
 
   if (ctx?.waitUntil) {
     ctx.waitUntil(promise);
+  }
+}
+
+const FORWARD_TIMEOUT_MS = 6000;
+
+/** Awaited forward used when the guest's response needs the ticket back immediately. Signs and POSTs
+ * the same ingest body (same idempotency key, so a later retry returns the same ticket) but bounds
+ * the wait with a 6s AbortController. Never throws: on timeout, network error or non-2xx it returns
+ * {} and, for the timeout/error case, schedules the regular fire-and-forget forward via ctx.waitUntil
+ * so FlottHive still ingests in the background. */
+export async function forwardGrandTableSubmissionAwait(params: ForwardSubmissionParams): Promise<TicketFields> {
+  const { env } = params;
+  const ingestUrl = env.FLOTTHIVE_INGEST_URL;
+  const secret = env.FLOTTHIVE_INGEST_SECRET;
+
+  if (!ingestUrl || !secret) {
+    console.warn("FlottHive forwarding skipped: FLOTTHIVE_INGEST_URL/FLOTTHIVE_INGEST_SECRET not configured");
+    return {};
+  }
+
+  const payload = buildIngestPayload(params, env);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FORWARD_TIMEOUT_MS);
+
+  try {
+    const response = await postToFlottHive(ingestUrl, secret, params.formKey, params.submissionId, payload, controller.signal);
+    if (!response.ok) {
+      console.error(`FlottHive forwarding failed: ${response.status} ${response.statusText}`);
+      return {};
+    }
+    const json = await response.json().catch(() => null);
+    return parseTicketFields(json);
+  } catch (error) {
+    console.error("FlottHive forwarding failed (awaited)", error);
+    // Timed out or failed before we got the ticket. Complete the forward in the background with the
+    // same idempotency key so FlottHive still ingests it (ingest is idempotent on submissionId).
+    forwardGrandTableSubmission(params);
+    return {};
+  } finally {
+    clearTimeout(timer);
   }
 }
